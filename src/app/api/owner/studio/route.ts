@@ -1,7 +1,7 @@
 import { after, NextResponse } from "next/server";
 import { isOwner } from "@/lib/auth";
 import { ownerView } from "@/lib/owner";
-import { edit, enqueue, studioFor, available } from "@/lib/studio";
+import { batchVisibility, edit, enqueue, studioFor, available } from "@/lib/studio";
 import { readShowcase, mutateShowcase } from "@/lib/store";
 import { syncFromGitHub } from "@/lib/sync";
 import { runNext, seal } from "@/lib/agent";
@@ -34,11 +34,13 @@ export async function POST(req: Request) {
               const idea = {
                 id: crypto.randomUUID(),
                 revision: 0,
-                draft: { title: text.slice(0, 160), text: "", links: [] },
+                draft: { title: text.slice(0, 160), text: "" },
                 history: [],
               };
               st.items.unshift(idea);
               if (configured) enqueue(st, "prepare", idea.id);
+            } else if (op === "batch") {
+              batchVisibility(d, body.action, body.selected);
             } else if (op === "settings") {
               if (body.remove) delete st.key;
               if (body.key) {
@@ -85,7 +87,7 @@ export async function POST(req: Request) {
     const msg = e instanceof Error ? e.message : "";
     return json(
       {
-        error: /^(卡片|请|目标|输入|写下|来源|额度|Key |GitHub \d+)/.test(msg)
+        error: /^(在线地址|卡片|请|目标|输入|写下|来源|额度|Key |GitHub \d+)/.test(msg)
           ? msg
           : "操作失败，请检查配置或稍后重试",
       },

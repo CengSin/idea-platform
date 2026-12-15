@@ -3,22 +3,25 @@
 import { useEffect, useState } from "react";
 import {
   ArrowUpRight,
-  Check,
+  Eye,
+  EyeOff,
   LogOut,
   RefreshCw,
   Settings2,
   Sparkles,
   Plus,
-  Link2,
   Search,
   ImagePlus,
 } from "lucide-react";
 import { logoutAction } from "../actions";
 import type { OwnerView } from "@/lib/owner";
-import { pending, type Item } from "@/lib/studio";
+import { categoryOf, displayed, pending, type Item } from "@/lib/studio";
 import { Artwork, Brand, Dialog } from "../Gallery";
 
-const labels = ["全部", "待确认", "想法", "项目", "已展示", "已隐藏"];
+const categories = { idea: "想法", project: "项目", plugin: "Skill / Plugin" } as const;
+type Category = keyof typeof categories;
+const statuses = ["全部", "展示", "隐藏"] as const;
+type Visibility = (typeof statuses)[number];
 const status = { queued: "排队中", running: "处理中", failed: "失败", done: "已完成" };
 async function request(data?: object): Promise<OwnerView> {
   const res = await fetch(
@@ -39,29 +42,21 @@ async function request(data?: object): Promise<OwnerView> {
 type Execute = (payload: Record<string, unknown>, message?: string) => Promise<boolean>;
 function Editor({
   it,
-  items,
+  website,
   run,
   close,
   configured,
   busy,
 }: {
   it: Item;
-  items: Item[];
+  website?: string;
   run: Execute;
   close: () => void;
   configured: boolean;
   busy: boolean;
 }) {
   const [draft, set] = useState(it.draft);
-  const [q, query] = useState("");
   const [art, setArt] = useState("");
-  const [linking, showLinks] = useState(false);
-  const others = items.filter((x) => x.id !== it.id);
-  const link = (id: string) =>
-    set({
-      ...draft,
-      links: draft.links.includes(id) ? draft.links.filter((x) => x !== id) : [...draft.links, id],
-    });
   async function save(op: string) {
     if (
       await run(
@@ -106,38 +101,43 @@ function Editor({
           onChange={(e) => set({ ...draft, text: e.target.value })}
         />
       </details>
-      <div className="bar chips">
-        {others
-          .filter((x) => draft.links.includes(x.id))
-          .map((x) => (
-            <button key={x.id} onClick={() => link(x.id)}>
-              {x.draft.title} ×
-            </button>
-          ))}
-        <button onClick={() => showLinks(!linking)}>
-          <Link2 size={16} />
-          关联
-        </button>
-      </div>
-      {linking && (
-        <div className="selector">
-          <input value={q} onChange={(e) => query(e.target.value)} placeholder="搜索想法或仓库" autoFocus />
-          {others
-            .filter((x) => [x.repo, x.draft.title].join(" ").toLowerCase().includes(q.toLowerCase()) && !x.hidden)
-            .map((x) => (
-              <button key={x.id} onClick={() => link(x.id)}>
-                {draft.links.includes(x.id) && <Check size={18} />}
-                {x.draft.title}
-                {!x.live && " · 待展示"}
-              </button>
-            ))}
-        </div>
+      {it.repo && (
+        <>
+          <label>
+            在线地址
+            <input
+              aria-label="在线地址"
+              inputMode="url"
+              type="url"
+              maxLength={2048}
+              placeholder="https://example.com"
+              value={draft.homepage ?? website ?? ""}
+              onChange={(e) => set({ ...draft, homepage: e.target.value })}
+            />
+          </label>
+          {website && (
+            <div className="hint">
+              {draft.homepage === undefined ? (
+                "使用 GitHub 地址"
+              ) : (
+                <button className="reset-site" onClick={() => set({ ...draft, homepage: undefined })}>
+                  恢复 GitHub 地址
+                </button>
+              )}
+            </div>
+          )}
+          <label className="classify">
+            管理分类
+            <select
+              value={categoryOf({ ...it, draft })}
+              onChange={(e) => set({ ...draft, category: e.target.value === "plugin" ? "plugin" : "project" })}
+            >
+              <option value="project">项目</option>
+              <option value="plugin">Skill / Plugin</option>
+            </select>
+          </label>
+        </>
       )}
-      {others
-        .filter((x) => x.draft.links.includes(it.id))
-        .map((x) => (
-          <small key={x.id}>由「{x.draft.title}」关联，请在来源卡片解除</small>
-        ))}
       <label className="pin">
         <input
           type="checkbox"
@@ -171,7 +171,7 @@ function Editor({
             </button>
             <button disabled={busy} onClick={() => ai("prepare")}>
               <Sparkles size={16} />
-              整理与关联
+              整理文案
             </button>
           </div>
         </>
@@ -201,7 +201,20 @@ function Editor({
 export default function StudioBoard({ initial }: { initial: OwnerView }) {
   const [state, update] = useState(initial);
   const [panel, show] = useState<Item | "settings" | null>(null);
-  const [filter, select] = useState(0);
+  const [category, setCategory] = useState<Category>("idea");
+  const [filter, select] = useState<Visibility>("全部");
+  const [selected, setSelected] = useState<Map<string, number>>(new Map());
+  const [batch, setBatch] = useState<"show" | "hide" | null>(null);
+  function clearSelection() {
+    setSelected(new Map());
+    setBatch(null);
+  }
+  function changeType(type: Category) {
+    setCategory(type);
+    select("全部");
+    search("");
+    clearSelection();
+  }
   const [q, search] = useState("");
   const [text, write] = useState("");
   const [busy, lock] = useState(false);
@@ -235,6 +248,7 @@ export default function StudioBoard({ initial }: { initial: OwnerView }) {
     warn(false);
     try {
       update(await request(payload));
+      clearSelection();
       say(message);
       return true;
     } catch (e) {
@@ -251,12 +265,36 @@ export default function StudioBoard({ initial }: { initial: OwnerView }) {
     show(null);
     say("");
   };
-  const visible = state.items.filter(
-    (i) =>
-      [true, !!i.suggestion || (!i.hidden && pending(i)), !i.repo, !!i.repo, !!i.live && !i.hidden, !!i.hidden][
-        filter
-      ] && [i.repo, i.draft.title, i.draft.text].join(" ").toLowerCase().includes(q.toLowerCase().trim()),
+  const list = state.items.filter(
+    (it) =>
+      categoryOf(it) === category &&
+      [it.repo, it.draft.title, it.draft.text, it.draft.homepage ?? state.websites[it.id]]
+        .join(" ")
+        .toLowerCase()
+        .includes(q.toLowerCase().trim()),
   );
+  const matches = (it: Item, f: Visibility) => f === "全部" || displayed(it) === (f === "展示");
+  const visible = list.filter((it) => matches(it, filter));
+  const chosen = visible.filter((it) => selected.has(it.id));
+  const all = visible.length > 0 && chosen.length === visible.length;
+  const toShow = chosen.filter((it) => !displayed(it));
+  const toHide = chosen.filter(displayed);
+  const targets = batch === "show" ? toShow : toHide;
+  async function applyBatch() {
+    const action = batch;
+    const selectedRows = targets.map((it) => ({ id: it.id, revision: selected.get(it.id) }));
+    if (
+      !(await run(
+        { op: "batch", action, selected: selectedRows },
+        "已" + (action === "show" ? "展示" : "隐藏") + " " + targets.length + " 项",
+      ))
+    ) {
+      clearSelection();
+      try {
+        update(await request());
+      } catch {}
+    }
+  }
   const toast = message && (
     <p role="status" className={failed ? "bad" : "msg"}>
       {message}
@@ -297,8 +335,11 @@ export default function StudioBoard({ initial }: { initial: OwnerView }) {
           const op = (e.nativeEvent as SubmitEvent).submitter?.getAttribute("value") || "add";
           if (await run({ op, text }, op === "add" ? "已保存，点击卡片确认展示" : "已交给 Agent 处理")) {
             write("");
-            select(1);
-            search("");
+            if (op === "add") changeType("idea");
+            else {
+              select("全部");
+              search("");
+            }
           }
         }}
       >
@@ -350,52 +391,145 @@ export default function StudioBoard({ initial }: { initial: OwnerView }) {
           ))}
         </details>
       )}
-      <div className="bar tabs">
-        {labels.map((x, i) => (
-          <button key={x} aria-pressed={i === filter} onClick={() => select(i)}>
-            {x}
-          </button>
-        ))}
-      </div>
-      <div className="search">
-        <Search size={16} />
-        <input
-          type="search"
-          value={q}
-          onChange={(e) => search(e.target.value)}
-          placeholder="搜索想法、项目和仓库"
-        />
-      </div>
-      {!visible.length && <p className="empty">暂无匹配的卡片</p>}
-      {visible.map((i) => (
-        <button
-          className="entry"
-          key={i.id}
-          onClick={() => {
-            say("");
-            show(i);
-          }}
-        >
-          <Artwork {...i.draft} />
-          <div>
-            <b>{i.draft.title}</b>
-            <small>
-              {i.repo || "想法"} {i.draft.links.length > 0 && " · " + i.draft.links.length + " 个关联"}
-            </small>
+      <section className="library">
+        <div className="types" role="group" aria-label="内容类型">
+          {(Object.keys(categories) as Category[]).map((type) => (
+            <button key={type} aria-pressed={category === type} onClick={() => changeType(type)}>
+              {categories[type]}
+              <span>{state.items.filter((it) => categoryOf(it) === type).length}</span>
+            </button>
+          ))}
+        </div>
+        <div className="controls">
+          <div role="group" className="visibility" aria-label="展示状态">
+            {statuses.map((x) => (
+              <button
+                key={x}
+                aria-pressed={filter === x}
+                onClick={() => {
+                  select(x);
+                  clearSelection();
+                }}
+              >
+                {x} <span>{list.filter((it) => matches(it, x)).length}</span>
+              </button>
+            ))}
           </div>
-          <em>
-            {i.suggestion
-              ? i.suggestion === "hide"
-                ? "建议隐藏"
-                : "建议恢复"
-              : i.hidden
-                ? "已隐藏"
-                : pending(i)
-                  ? "待确认"
-                  : "已展示"}
-          </em>
-        </button>
-      ))}
+          <div className="search">
+            <Search size={16} />
+            <input
+              aria-label="搜索当前分类"
+              type="search"
+              value={q}
+              placeholder={"搜索" + categories[category]}
+              onChange={(e) => {
+                search(e.target.value);
+                clearSelection();
+              }}
+            />
+          </div>
+        </div>
+        {category !== "idea" && visible.length > 0 && (
+          <div className="bulk">
+            <label>
+              <input
+                type="checkbox"
+                aria-label="全选当前结果"
+                checked={all}
+                ref={(el) => {
+                  if (el) el.indeterminate = !all && chosen.length > 0;
+                }}
+                onChange={() => setSelected(all ? new Map() : new Map(visible.map((it) => [it.id, it.revision])))}
+              />
+              {chosen.length ? "已选 " + chosen.length : "全选"}
+            </label>
+            <button disabled={busy || !toShow.length} onClick={() => setBatch("show")}>
+              <Eye size={16} />
+              批量展示
+            </button>
+            <button disabled={busy || !toHide.length} onClick={() => setBatch("hide")}>
+              <EyeOff size={16} />
+              批量隐藏
+            </button>
+          </div>
+        )}
+        {!visible.length && <p className="empty">暂无匹配的卡片</p>}
+        {visible.map((i) => (
+          <div key={i.id} className={"library-row" + (selected.has(i.id) ? " selected" : "")}>
+            {category !== "idea" && (
+              <label>
+                <input
+                  type="checkbox"
+                  aria-label={"选择 " + i.draft.title}
+                  checked={selected.has(i.id)}
+                  onChange={(e) => {
+                    const next = new Map(selected);
+                    if (e.target.checked) next.set(i.id, i.revision);
+                    else next.delete(i.id);
+                    setSelected(next);
+                  }}
+                />
+              </label>
+            )}
+            <button
+              className="entry"
+              onClick={() => {
+                say("");
+                show(i);
+              }}
+            >
+              <Artwork {...i.draft} />
+              <div>
+                <b>{i.draft.title}</b>
+                <small>{i.repo || "想法"}</small>
+              </div>
+              <div className="badges">
+                <em className={displayed(i) ? "shown" : ""}>{displayed(i) ? "展示" : "隐藏"}</em>
+                {i.suggestion ? (
+                  <small>{i.suggestion === "hide" ? "建议隐藏" : "建议恢复"}</small>
+                ) : (
+                  pending(i) && !i.hidden && <small>待确认</small>
+                )}
+              </div>
+            </button>
+          </div>
+        ))}
+      </section>
+      {batch && (
+        <Dialog label="批量操作" close={() => setBatch(null)}>
+          <div className="editor">
+            <h2>
+              确认{batch === "show" ? "展示" : "隐藏"} {targets.length} 项？
+            </h2>
+            {batch === "show" && <small>已发布的项目恢复上次展示版本。首次展示将发布当前草稿。</small>}
+            <div className="review">
+              {targets.map((it) => {
+                const version = it.live ?? it.draft;
+                return (
+                  <div key={it.id}>
+                    <Artwork {...version} />
+                    <div>
+                      <b>{version.title}</b>
+                      {!it.live && <small>首次展示 · {version.text}</small>}
+                      {(version.homepage ?? state.websites[it.id]) && (
+                        <small>{version.homepage ?? state.websites[it.id]}</small>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+            <div className="bar commit">
+              <button disabled={busy} onClick={() => setBatch(null)}>
+                取消
+              </button>
+              <button className="primary" disabled={busy || !targets.length} onClick={applyBatch}>
+                {batch === "show" ? "确认展示" : "确认隐藏"}
+              </button>
+            </div>
+          </div>
+        </Dialog>
+      )}
       {panel && (
         <Dialog label={panel === "settings" ? "设置" : "卡片详情"} close={close}>
           {panel === "settings" ? (
@@ -434,7 +568,7 @@ export default function StudioBoard({ initial }: { initial: OwnerView }) {
                   )}
                 </>
               )}
-              <small>配置后新公开仓库将自动整理并生成封面，想法默认只整理文字和关联。私有仓库不交给模型。</small>
+              <small>配置后新公开仓库将自动整理并生成封面，想法默认只整理文字。私有仓库不交给模型。</small>
               <label>
                 每月生图上限（张）
                 <input type="number" name="limit" min="0" max="1000" required defaultValue={state.imageLimit} />
@@ -478,7 +612,7 @@ export default function StudioBoard({ initial }: { initial: OwnerView }) {
           ) : (
             <Editor
               it={panel}
-              items={state.items}
+              website={state.websites[panel.id]}
               run={run}
               close={() => show(null)}
               configured={state.configured}

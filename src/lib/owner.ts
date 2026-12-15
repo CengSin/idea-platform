@@ -1,10 +1,13 @@
-import { studioFor, available, month } from "./studio.ts";
+import { studioFor, available, month, repoWebsite } from "./studio.ts";
 import type { Showcase } from "./types.ts";
 
 export function ownerView(doc: Showcase) {
   const st = studioFor(doc);
   return {
     items: st.items.filter((x) => available(doc, x)),
+    websites: Object.fromEntries(
+      st.items.filter((it) => it.repo && available(doc, it)).map((it) => [it.id, repoWebsite(doc, it)]),
+    ),
     jobs: st.jobs,
     preferences: st.preferences,
     imageLimit: st.imageLimit,

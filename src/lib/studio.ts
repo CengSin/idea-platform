@@ -4,14 +4,15 @@ import type { Project, Showcase } from "./types.ts";
 export interface Edition {
   title: string;
   text: string;
-  links: string[];
+  // Undefined follows GitHub, an empty string explicitly removes the website.
+  homepage?: string;
+  category?: "project" | "plugin";
   cover?: string;
   pinned?: boolean;
 }
 export interface Item {
   id: string;
   repo?: string;
-  excerptOf?: string;
   suggestion?: "hide" | "restore";
   draft: Edition;
   live?: Edition;
@@ -42,8 +43,6 @@ export interface Card extends Edition {
   id: string;
   kind: "idea" | "project";
   url?: string;
-  homepage?: string;
-  source?: string;
 }
 export const month = () => new Date().toISOString().slice(0, 7);
 export const arts: Record<string, string> = {
@@ -83,7 +82,6 @@ export function repoItem(p: Project, published = false): Item {
   const draft: Edition = {
     title: p.name,
     text: displayPitch(p),
-    links: [],
     cover: typeof art === "string" ? "/art/" + art + ".webp" : undefined,
   };
   return {
@@ -97,7 +95,58 @@ export function repoItem(p: Project, published = false): Item {
   };
 }
 
-// Imported excerpts are existing public copy. They cease to be public with the original.
+export function categoryOf(it: Item) {
+  if (!it.repo) return "idea";
+  return (
+    it.draft.category ??
+    (/(?:^|[-_.])(skills?|plugins?|mcp)(?:$|[-_.])/i.test(it.repo.split("/").pop()!) ? "plugin" : "project")
+  );
+}
+
+export function displayed(it: Item) {
+  return !!it.live && !it.hidden;
+}
+
+function website(raw: string) {
+  const value = raw.trim();
+  if (!value) return "";
+  if (value.length <= 2048 && /^https?:\/\/[^/\s]/i.test(value) && !/[\s\\]/.test(value)) {
+    try {
+      const url = new URL(value);
+      if (!url.username && !url.password && url.hostname) return url.href;
+    } catch {}
+  }
+  throw Error("在线地址需为有效的 http:// 或 https:// 地址");
+}
+
+export function repoWebsite(doc: Showcase, it: Item) {
+  if (!it.repo) return undefined;
+  const p = doc.projects.find((x) => x.id === it.repo);
+  try {
+    return p?.homepage ? website(p.homepage) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+// Discard retired fields once when loading a legacy document. Previously hidden
+// excerpts must stay hidden as they become independent ideas.
+export function migrateStudio(doc: Showcase) {
+  if (!doc.studio) return;
+  const items = doc.studio.items;
+  for (const it of items) {
+    const old = it as Item & { excerptOf?: string };
+    if (old.excerptOf) {
+      const parent = items.find((x) => x.id === old.excerptOf);
+      if (!parent || !displayed(parent) || !available(doc, parent)) it.hidden = true;
+      delete old.excerptOf;
+    }
+    for (const edition of [it.live, it.draft]) {
+      if (edition) delete (edition as Edition & { links?: unknown }).links;
+    }
+  }
+}
+
 export function studioFor(doc: Showcase): Studio {
   if (doc.studio) return doc.studio;
   const { featured, building, others } = publicSections(doc);
@@ -109,19 +158,6 @@ export function studioFor(doc: Showcase): Studio {
   };
   repos.sort((a, b) => index(a) - index(b));
   const items = repos.map((p) => repoItem(p, true));
-  for (const [i, name] of ["my-face", "baby-toy", "toubar-replace"].entries()) {
-    const source = items.find((it) => it.repo === "cengsin/" + name);
-    if (!source?.draft.text) continue;
-    const draft = { title: source.draft.text, text: "", links: [source.id] };
-    items.splice([1, 3, 5][i], 0, {
-      id: "excerpt:" + name,
-      excerptOf: source.id,
-      draft,
-      live: structuredClone(draft),
-      revision: 0,
-      history: [],
-    });
-  }
   for (const p of doc.projects) {
     if (p.hidden && isPublicProject({ ...p, hidden: false })) items.push({ ...repoItem(p), hidden: true });
   }
@@ -135,25 +171,15 @@ export function studioFor(doc: Showcase): Studio {
   });
 }
 export function available(doc: Showcase, it: Item): boolean {
-  const id = it.excerptOf || it.id;
-  const repo = it.excerptOf ? studioFor(doc).items.find((x) => x.id === id)?.repo : it.repo;
-  if (!repo) return !it.excerptOf;
-  return doc.projects.some((p) => p.id === repo && isPublicProject({ ...p, hidden: false }));
+  if (!it.repo) return true;
+  return doc.projects.some((p) => p.id === it.repo && isPublicProject({ ...p, hidden: false }));
 }
 export function publicCards(doc: Showcase): Card[] {
-  const items = studioFor(doc).items;
-  const shown = items.filter(
-    (it) =>
-      it.live &&
-      !it.hidden &&
-      available(doc, it) &&
-      (!it.excerptOf || items.some((x) => x.id === it.excerptOf && x.live && !x.hidden)),
-  );
-  const ids = new Set(shown.map((x) => x.id));
-  return shown
+  return studioFor(doc)
+    .items.filter((it) => displayed(it) && available(doc, it))
     .map((it): Card => {
       const repo = doc.projects.find((p) => p.id === it.repo);
-      const { title, text, cover, pinned, links } = it.live!;
+      const { title, text, cover, pinned, homepage } = it.live!;
       return {
         id: it.id,
         kind: repo ? "project" : "idea",
@@ -161,10 +187,8 @@ export function publicCards(doc: Showcase): Card[] {
         text,
         cover,
         pinned,
-        links: links.filter((id) => ids.has(id)),
         url: repo?.url,
-        homepage: repo?.homepage,
-        source: it.excerptOf,
+        homepage: repo ? (homepage ?? repoWebsite(doc, it)) || undefined : undefined,
       };
     })
     .sort((a, b) => Number(!!b.pinned) - Number(!!a.pinned));
@@ -239,16 +263,15 @@ export function edit(doc: Showcase, op: string, id: string, input: Partial<Editi
     .trim()
     .slice(0, 160);
   if (!title) throw Error("请写一句话");
-  const links = [...new Set(Array.isArray(input.links) ? input.links : [])].filter(
-    (key) => key !== it.id && st.items.some((x) => x.id === key && available(doc, x)),
-  );
   const cover = input.cover && it.history.includes(input.cover) ? input.cover : undefined;
   it.draft = {
     title,
     text: String(input.text || "")
       .trim()
       .slice(0, 500),
-    links,
+    homepage: it.repo && input.homepage !== undefined ? website(String(input.homepage)) : undefined,
+    category:
+      it.repo && (input.category === "plugin" || input.category === "project") ? input.category : undefined,
     cover,
     pinned: !!input.pinned,
   };
@@ -260,6 +283,36 @@ export function edit(doc: Showcase, op: string, id: string, input: Partial<Editi
     delete it.suggestion;
     const p = doc.projects.find((p) => p.id === it.repo);
     if (p) p.hidden = false;
-    if (it.excerptOf && !it.draft.links.includes(it.excerptOf)) it.excerptOf = undefined;
+  }
+}
+
+// Validate the entire selection before changing a card. Restore the last
+// published edition when one exists, keeping unreviewed edits in draft.
+export function batchVisibility(doc: Showcase, action: unknown, selected: unknown) {
+  const items = studioFor(doc).items;
+  if (
+    (action !== "show" && action !== "hide") ||
+    !Array.isArray(selected) ||
+    !selected.length ||
+    selected.length > items.length
+  )
+    throw Error("请选择有效的项目");
+  const seen = new Set<string>();
+  const targets = selected.map((entry) => {
+    const it = items.find((x) => x.id === entry?.id);
+    if (!it?.repo || seen.has(it.id) || !available(doc, it)) throw Error("请选择可管理的项目");
+    if (it.revision !== entry.revision) throw Error("卡片已更新，请刷新后重新选择");
+    seen.add(it.id);
+    return it;
+  });
+  for (const it of targets) {
+    if (action === "show") {
+      it.live ??= structuredClone(it.draft);
+      it.hidden = false;
+      const p = doc.projects.find((p) => p.id === it.repo)!;
+      p.hidden = false;
+    } else it.hidden = true;
+    delete it.suggestion;
+    it.revision++;
   }
 }

@@ -1,5 +1,6 @@
 import fs from "node:fs/promises";
 import path from "node:path";
+import { migrateStudio } from "./studio.ts";
 import { emptyShowcase } from "./projects.ts";
 import type { Showcase } from "./types.ts";
 
@@ -38,7 +39,7 @@ function normalize(raw: unknown): Showcase {
   if (typeof raw !== "object") throw new Error("showcase 数据不是对象");
   const doc = raw as Partial<Showcase>;
   if (doc.version !== 1) throw new Error(`不支持的 showcase 版本：${String(doc.version)}`);
-  return {
+  const normalized: Showcase = {
     version: 1,
     owner: doc.owner,
     studio: doc.studio,
@@ -53,6 +54,8 @@ function normalize(raw: unknown): Showcase {
     syncedAt: doc.syncedAt,
     curatedAt: doc.curatedAt,
   };
+  migrateStudio(normalized);
+  return normalized;
 }
 
 interface Versioned {

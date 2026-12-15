@@ -69,22 +69,13 @@ nav > *,
 .caption,
 .out,
 .swatches,
-.relation,
-.relation button,
 .search,
-.rowlink,
-.bar,
-.sky-head,
-.sky-controls,
-.sky-controls button,
-.sky-head span {
+.bar {
   display: flex;
   align-items: center;
 }
 .top,
-.caption,
-.relation,
-.sky-head {
+.caption {
   justify-content: space-between;
 }
 .top {
@@ -112,8 +103,7 @@ nav > * {
   border-bottom: 3px solid transparent;
 }
 nav svg,
-.out svg,
-.relation svg {
+.out svg {
   width: 1.22em;
   height: 1.22em;
   stroke-width: 2.5;
@@ -251,8 +241,7 @@ nav .add {
   font-weight: 805;
   letter-spacing: -0.05em;
 }
-.caption > button,
-.relation b {
+.caption > button {
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
@@ -306,8 +295,7 @@ nav .add {
   flex-direction: column;
   align-items: start;
 }
-.category,
-.relation {
+.category {
   font-weight: 710;
   gap: 0.4em;
   font-size: clamp(14px, 1.3vw, 20px);
@@ -328,19 +316,8 @@ nav .add {
 .smaller .words {
   font-size: clamp(18px, 8cqw, 33px);
 }
-.relation button {
-  gap: 0.45em;
-  min-width: 0;
-  max-width: 95%;
-  letter-spacing: -0.03em;
-}
-.relation b {
-  max-width: 64cqw;
-}
-.relation:has(.swatches) b {
-  max-width: 35cqw;
-}
 .swatches {
+  align-self: flex-end;
   gap: 0.32em;
 }
 .swatches i {
@@ -448,89 +425,6 @@ body:has(dialog[open]) {
 .detail:first-child .category {
   margin-right: 36px;
 }
-.rowlink {
-  border-top: 1px solid var(--edge);
-  padding: 16px 0;
-  width: 100%;
-  gap: 10px;
-  text-align: left;
-  font-weight: 600;
-}
-.rowlink svg:last-child {
-  margin-left: auto;
-}
-.sky {
-  color: white;
-  background: radial-gradient(ellipse at center, #252554, #070718 68%);
-  position: relative;
-  border-radius: 20px;
-  overflow: hidden;
-  margin-top: 12px;
-}
-.sky:before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  background-image:
-    radial-gradient(#fff8 0.6px, transparent 1.2px), radial-gradient(#fff4 0.6px, transparent 1.1px);
-  background-size:
-    91px 73px,
-    37px 53px;
-  pointer-events: none;
-}
-.sky-head {
-  padding: 22px 28px;
-  font-weight: 680;
-}
-.sky-head span,
-.sky-controls button {
-  gap: 9px;
-}
-.cosmos {
-  height: clamp(450px, 66vh, 800px);
-  position: relative;
-}
-.node {
-  position: absolute;
-  display: grid;
-  justify-items: center;
-  transform: translate(-50%, -50%);
-  width: clamp(58px, 7.5vw, 115px);
-}
-.node .art {
-  border-radius: 50%;
-  aspect-ratio: 1;
-  box-shadow: 0 0 55px #677dfa85;
-}
-.node svg {
-  width: 42%;
-  height: auto;
-  filter: drop-shadow(0 0 24px #ddbdff);
-}
-.node span {
-  position: absolute;
-  top: 108%;
-  font-weight: 650;
-  font-size: clamp(13px, 1.4vw, 19px);
-  text-shadow: 1px 1px 5px #000;
-  width: clamp(94px, 17vw, 250px);
-  overflow: hidden;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow-wrap: anywhere;
-}
-.node.focus {
-  width: clamp(85px, 11vw, 174px);
-}
-.sky button:hover {
-  color: #babaff;
-}
-.sky-controls {
-  gap: 20px;
-  justify-content: center;
-  padding: 28px;
-}
 @media (max-width: 900px) {
   .gridwall {
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -569,9 +463,6 @@ body:has(dialog[open]) {
   }
   nav > * {
     font-size: 14px;
-  }
-  nav button:nth-child(-n + 2) svg {
-    display: none;
   }
   nav .add {
     margin: 0;
@@ -626,11 +517,6 @@ body:has(dialog[open]) {
   }
   .detail h2 {
     font-size: 26px;
-  }
-  .sky-controls {
-    gap: 12px;
-    padding: 20px 8px;
-    font-size: 14px;
   }
 }
 @media (prefers-reduced-motion: reduce) {
