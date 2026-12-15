@@ -1,0 +1,10 @@
+.git
+.cc-connect
+.next
+.cache
+.vercel
+node_modules
+data
+.env*
+*.log
+*.tsbuildinfo

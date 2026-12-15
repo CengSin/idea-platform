@@ -4,3 +4,4 @@ data
 .git
 .env*.local
 .cache
+.cc-connect

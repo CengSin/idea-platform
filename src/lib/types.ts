@@ -1,5 +1,6 @@
 /** Fields copied from GitHub on every sync. */
 export interface RepoSnapshot {
+  githubId?: number;
   id: string; // lower-cased full name, stable across syncs
   fullName: string;
   name: string;
@@ -58,6 +59,7 @@ export interface OwnerProfile {
 }
 
 export interface Showcase {
+  studio?: import("./studio.ts").Studio;
   version: 1;
   owner?: OwnerProfile;
   projects: Project[];

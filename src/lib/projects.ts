@@ -49,10 +49,15 @@ export function mergeRepos(
 ): Project[] {
   const includesPrivate = options.includesPrivate ?? true;
   const previous = new Map(existing.map((project) => [project.id, project]));
+  const identities = new Map(existing.filter((p) => p.githubId).map((p) => [p.githubId, p]));
   const seen = new Set<string>();
   const merged: Project[] = repos.map((repo) => {
     seen.add(repo.id);
-    const old = previous.get(repo.id);
+    const sameName = previous.get(repo.id);
+    const old =
+      (repo.githubId ? identities.get(repo.githubId) : undefined) ??
+      (sameName?.githubId && repo.githubId && sameName.githubId !== repo.githubId ? undefined : sameName);
+    if (old) seen.add(old.id);
     return {
       ...repo,
       activity: activity.get(repo.id) ?? old?.activity,
@@ -88,9 +93,7 @@ export function isProfileRepo(project: Pick<Project, "fullName" | "name">) {
 
 /** The only projects that may ever reach a public page. */
 export function isPublicProject(project: Project) {
-  return (
-    !project.isPrivate && !project.isFork && !project.hidden && !project.removedAt && !isProfileRepo(project)
-  );
+  return !project.isPrivate && !project.isFork && !project.hidden && !project.removedAt && !isProfileRepo(project);
 }
 
 function scoreOf(project: Project) {
@@ -164,7 +167,8 @@ export function parseCurationOutput(text: string, expected: string[]): CurationR
   for (const item of raw) {
     const result = toCurationResult(item);
     const repo = result && wanted.get(result.repo.toLowerCase());
-    if (result && repo) results.set(repo, { repo, score: result.score, pitch: result.pitch, reason: result.reason });
+    if (result && repo)
+      results.set(repo, { repo, score: result.score, pitch: result.pitch, reason: result.reason });
   }
   return [...results.values()];
 }
@@ -181,14 +185,19 @@ function toCurationResult(item: unknown): CurationResult | null {
   const repo = String(entry.repo ?? "").trim();
   const score = Number(entry.score);
   if (!/^[^/\s]+\/[^/\s]+$/.test(repo) || !Number.isFinite(score)) return null;
-  const basedOn = typeof entry.basedOnPushedAt === "string" && !Number.isNaN(Date.parse(entry.basedOnPushedAt))
-    ? entry.basedOnPushedAt
-    : undefined;
+  const basedOn =
+    typeof entry.basedOnPushedAt === "string" && !Number.isNaN(Date.parse(entry.basedOnPushedAt))
+      ? entry.basedOnPushedAt
+      : undefined;
   return {
     repo,
     score: Math.round(Math.min(100, Math.max(0, score))),
-    pitch: String(entry.pitch ?? "").trim().slice(0, TAGLINE_MAX),
-    reason: String(entry.reason ?? "").trim().slice(0, 200),
+    pitch: String(entry.pitch ?? "")
+      .trim()
+      .slice(0, TAGLINE_MAX),
+    reason: String(entry.reason ?? "")
+      .trim()
+      .slice(0, 200),
     ...(basedOn ? { basedOnPushedAt: basedOn } : {}),
   };
 }

@@ -48,6 +48,7 @@ function nextLink(link: string | null): string | null {
 }
 
 type ApiRepo = {
+  id?: number;
   full_name: string;
   name: string;
   description: string | null;
@@ -80,6 +81,7 @@ export function toSnapshot(repo: ApiRepo): RepoSnapshot {
   const homepage = repo.homepage?.trim();
   return {
     id: repo.full_name.toLowerCase(),
+    githubId: repo.id,
     fullName: repo.full_name,
     name: repo.name,
     description: repo.description?.trim() ?? "",

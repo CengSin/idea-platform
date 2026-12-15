@@ -1,11 +1,12 @@
+import { runNext } from "@/lib/agent";
 import { revalidatePath } from "next/cache";
-import { NextResponse } from "next/server";
+import { after, NextResponse } from "next/server";
 import crypto from "node:crypto";
 import { syncFromGitHub } from "@/lib/sync";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
-export const maxDuration = 60;
+export const maxDuration = 300;
 
 function authorized(header: string | null) {
   const secret = process.env.CRON_SECRET?.trim();
@@ -22,13 +23,14 @@ export async function GET(request: Request) {
   }
   try {
     const summary = await syncFromGitHub();
+    after(async () => {
+      const start = Date.now();
+      while (Date.now() - start < 45000 && (await runNext())) {}
+    });
     revalidatePath("/");
     revalidatePath("/admin");
     return NextResponse.json(summary);
   } catch (error) {
-    return NextResponse.json(
-      { error: error instanceof Error ? error.message : "sync failed" },
-      { status: 502 },
-    );
+    return NextResponse.json({ error: error instanceof Error ? error.message : "sync failed" }, { status: 502 });
   }
 }

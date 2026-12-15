@@ -1,60 +1,21 @@
-# 项目展示
+# CengSin · 想法与项目
 
-从 GitHub 自动同步我的仓库，追踪每个项目推进到了哪里，并由本地 Claude Code 挑出其中最有想象力的几个对外展示。
-
-- **公开页 `/`**：最有想象力的项目（最多 6 个）、最近 14 天有提交的项目、其余项目（默认折叠）。私有仓库、Fork、隐藏项目和 GitHub 个人主页仓库永远不会出现。
-- **后台 `/admin`**：全部仓库（含私有）、想象力分数、近 12 周提交柱状图；可以置顶、隐藏、改写公开一句话，以及只有自己能看到的私人笔记。
-- **零门槛**：不用手动录入项目。新仓库下次同步就会出现，删掉的仓库标为「已不在 GitHub」，笔记不会丢。
-
-## 运行
-
-```bash
-npm install
-ADMIN_PASSWORD=随便设一个 npm run dev   # http://localhost:3001
-npm run curate                          # 用 gh 的登录态同步仓库，并用 Claude Code 评选
-```
-
-本地数据保存在 `data/showcase.json`。
-
-## 想象力评选（`npm run curate`）
-
-评选在本地运行，服务端不需要任何 LLM Key。
-
-1. 同步 GitHub 仓库。Token 取 `GITHUB_TOKEN`，没有时用 `gh auth token`，所以包含私有仓库。
-2. 只挑出新仓库和评选后又有新推送的仓库（Fork 不参与评选），读取 README 的前 3000 字。
-3. 每 8 个一批交给 `claude -p` 打分。评分只看想象力：问题是否新颖、是否跨界组合、做法是否出人意料、做成后影响有多大；不看完成度和星标。教程、练习、备份类仓库给 30 分以下。
-4. 写回分数、一句话 pitch 和打分理由。分数达到 55 分的公开项目会自动进入精选。
-
-```bash
-npm run curate -- --all        # 全部重评
-npm run curate -- --no-sync    # 跳过同步
-npm run curate -- --dry-run    # 只打印，不保存
-npm run curate -- --model sonnet --limit 10
-```
-
-想直接写进线上数据，在 `.env.local` 里设置 `SHOWCASE_URL=https://你的域名` 和 `ADMIN_PASSWORD`（与线上一致）：脚本会经由线上的 `/api/owner/showcase` 同步和保存，本机不需要数据库凭证。也可以临时用 `--remote https://你的域名`。公开页最多 10 分钟内刷新。
-
-## 部署（Vercel）
-
-| 变量 | 说明 |
-| --- | --- |
-| `DATA_BACKEND=turso`、`TURSO_DATABASE_URL`、`TURSO_AUTH_TOKEN` | 生产环境必须配置。数据存在新表 `showcase_store`，旧平台的表不会被改动 |
-| `ADMIN_PASSWORD` | 后台登录密码（单人使用） |
-| `SESSION_SECRET` | 可选。不设置时，修改密码会让所有已登录的会话失效 |
-| `GITHUB_TOKEN` | 只读 Token。配置后后台同步会包含私有仓库；不配置时需要设置 `GITHUB_USER`，只同步公开仓库 |
-| `CRON_SECRET` | Vercel Cron 每天调用 `/api/cron/sync` 时使用 |
-| `NEXT_PUBLIC_SITE_URL` | 站点地址 |
-
-## 接口
-
-- `GET /api/v1/projects`：公开页展示的内容（精选、推进中、其他），只包含公开字段，允许跨域，可供个人站点等使用。
-- `GET /api/cron/sync`：需要 `Authorization: Bearer $CRON_SECRET`。
-- `GET|POST /api/owner/showcase`：需要 `Authorization: Bearer $ADMIN_PASSWORD`，供本地 `npm run curate` 远程读写线上数据。
+Next.js 15 个人画廊。想法只需一句话，项目来自 GitHub。卡片可以独立存在，也可以互相关联。内容和封面经主人确认后展示。
 
 ## 开发
 
-```bash
-npm test          # 状态推导、同步合并、精选规则、评选解析、会话签名、存储
-npm run typecheck
-npm run build
-```
+使用 Node 22.23 或更新的 Node 22 版本，运行 `npm ci`。在 `.env.local` 设置 `ADMIN_PASSWORD` 和 `GITHUB_USER`，运行 `npm run dev` 并访问 http://localhost:3001/admin 。点同步图标，从候选项目中挑选卡片。默认保存到 data/。用 `npm test`、`npm run typecheck` 和 `npm run build` 验证。
+
+## 发布与持久化
+
+原站沿用 GitHub main 分支触发的 Vercel 部署。生产使用 Turso，需要 DATA_BACKEND=turso、TURSO_DATABASE_URL、TURSO_AUTH_TOKEN、ADMIN_PASSWORD。请设置独立的随机 SESSION_SECRET。NEXT_PUBLIC_SITE_URL 指向站点的 HTTPS 地址。首次读取旧版 showcase 时保留原有公开项目，三条已有公开简介也以关联卡片呈现。首次写入时将卡片、版本和队列保存到同一份文档，生成图片另存 studio_media。旧表保留。
+
+自托管时在项目根构建 Docker 镜像，监听 0.0.0.0:3001。通过运行时环境变量传入密钥，使用 Turso 或挂载可写持久卷到 /app/data。文件后端仅供单实例。不要将 .env 文件复制进镜像。
+
+## GitHub 与 Agent
+
+- Vercel Cron 每天 22:00 UTC 调用 GET /api/cron/sync，需设置 CRON_SECRET。独立部署可用相同的 Bearer 凭据定时调用。GitHub 使用 GITHUB_USER 读取公开仓库，或配置只读 GITHUB_TOKEN。私有仓库、Fork 和已移除仓库不会展示或交给模型。
+- 在后台「设置」中保存 OpenAI Key 或注入 OPENAI_API_KEY。环境变量优先。后台 Key 用 SESSION_SECRET 派生的密钥加密，没有设置时用 ADMIN_PASSWORD 派生。轮换对应密钥后需重新保存 Key。
+- 仅在配置 Key 后启用模型。指令、候选卡片的标题、简介、关联以及目标项目的公开 README 前 3000 字会发给 OpenAI。生成封面会发送相应卡片内容，重绘会附带当前图片。偏好只记录。使用 OPENAI_TEXT_MODEL 和 OPENAI_IMAGE_MODEL 自定义模型。
+- 首次同步只导入候选。配置 Key 后，新公开仓库自动整理、建议关联并生成封面。普通提交不触发生图。想法默认只整理文字和关联，可手动配图。Agent 不能发布、改 GitHub 或移除历史。后台和定时同步继续消费持久化队列，超时需手动重试。
+- 每月按 UTC 重置。默认 12 张和 5 美元预估预算。每次文本预留 0.03 美元，图片预留 0.30 美元，失败也计入。预估预算控制本应用请求次数，实际费用取决于模型和用量，以 OpenAI 账单为准。

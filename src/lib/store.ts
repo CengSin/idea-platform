@@ -26,7 +26,7 @@ export function storeBackend(env: NodeJS.ProcessEnv = process.env): StoreBackend
   const value = (env.DATA_BACKEND ?? "").trim().toLowerCase();
   if (env.VERCEL_ENV === "production" && value !== "turso") {
     // Fail closed: a serverless filesystem would silently lose every write.
-    throw new StoreConfigError('生产环境必须设置 DATA_BACKEND=turso');
+    throw new StoreConfigError("生产环境必须设置 DATA_BACKEND=turso");
   }
   if (value === "turso") return "turso";
   if (value === "" || value === "file" || value === "local") return "file";
@@ -41,6 +41,7 @@ function normalize(raw: unknown): Showcase {
   return {
     version: 1,
     owner: doc.owner,
+    studio: doc.studio,
     projects: (doc.projects ?? []).map((project) => ({
       ...project,
       topics: project.topics ?? [],
@@ -185,4 +186,30 @@ export async function mutateShowcase(mutator: (doc: Showcase) => Showcase): Prom
   const result = fileLock.then(run, run);
   fileLock = result.catch(() => undefined);
   return result;
+}
+
+// Keep image bytes out of the frequently updated document and owner responses.
+async function mediaDb() {
+  const db = await turso();
+  await db.execute("CREATE TABLE IF NOT EXISTS studio_media (id TEXT PRIMARY KEY, image BLOB NOT NULL)");
+  return db;
+}
+export async function storeImage(id: string, image: Buffer) {
+  if (!/^[a-f0-9-]{36}$/.test(id) || image.length > 4_000_000) throw Error("封面数据超出限制");
+  if (storeBackend() === "turso") {
+    await (await mediaDb()).execute({ sql: "INSERT INTO studio_media(id,image) VALUES(?,?)", args: [id, image] });
+  } else {
+    await fs.mkdir(path.join(dataDir(), "art"), { recursive: true });
+    await fs.writeFile(path.join(dataDir(), "art", id), image);
+  }
+}
+export async function getImage(id: string) {
+  if (!/^[a-f0-9-]{36}$/.test(id)) return null;
+  if (storeBackend() === "turso") {
+    const result = await (
+      await mediaDb()
+    ).execute({ sql: "SELECT image FROM studio_media WHERE id=?", args: [id] });
+    return result.rows[0] ? Buffer.from(result.rows[0].image as ArrayBuffer) : null;
+  }
+  return fs.readFile(path.join(dataDir(), "art", id)).catch(() => null);
 }

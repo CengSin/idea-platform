@@ -1,3 +1,4 @@
+import { reconcile } from "./studio.ts";
 import { fetchGitHubListing, type GitHubClientOptions } from "./github.ts";
 import { mergeRepos } from "./projects.ts";
 import { mutateShowcase } from "./store.ts";
@@ -26,6 +27,7 @@ export async function syncFromGitHub(
     });
     added = listing.repos.filter((repo) => !known.has(repo.id)).length;
     removed = projects.filter((project) => project.removedAt === syncedAt).length;
+    reconcile(doc,projects);
     return { ...doc, owner: listing.owner, projects, syncedAt };
   });
   return { total: listing.repos.length, added, removed, syncedAt };

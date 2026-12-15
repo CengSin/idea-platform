@@ -1,36 +1,43 @@
 import { NextResponse } from "next/server";
-import { displayPitch, lastActivityAt, projectStatus, publicSections } from "@/lib/projects";
+import { publicCards, studioFor } from "@/lib/studio";
+import { lastActivityAt, projectStatus } from "@/lib/projects";
 import { readShowcase } from "@/lib/store";
-import type { Project } from "@/lib/types";
 
-export const revalidate = 600;
-
-/** Public, read-only feed of what the home page shows (for the personal site and others). */
+export const dynamic = "force-dynamic";
 export async function GET() {
-  const showcase = await readShowcase();
-  const { featured, building, others } = publicSections(showcase);
-  const shape = (project: Project) => ({
-    name: project.name,
-    repo: project.fullName,
-    url: project.url,
-    homepage: project.homepage ?? null,
-    pitch: displayPitch(project),
-    language: project.language ?? null,
-    stars: project.stars,
-    status: projectStatus(project),
-    last_activity_at: lastActivityAt(project),
-    commits_30d: project.activity?.commits30d ?? 0,
-    weekly_commits: project.activity?.weekly ?? [],
-    imagination: project.curation ? { score: project.curation.score, reason: project.curation.reason } : null,
-  });
+  const doc = await readShowcase();
+  const cards = publicCards(doc);
+  const repos = new Map(studioFor(doc).items.map((i) => [i.id, i.repo]));
+  const projects = cards
+    .filter((c) => c.kind === "project")
+    .map((c) => {
+      const p = doc.projects.find((x) => x.id === repos.get(c.id))!;
+      return {
+        name: c.title,
+        repo: p.fullName,
+        url: c.url,
+        homepage: c.homepage ?? null,
+        pitch: c.text,
+        cover: c.cover,
+        language: p.language ?? null,
+        stars: p.stars,
+        status: projectStatus(p),
+        last_activity_at: lastActivityAt(p),
+        commits_30d: p.activity?.commits30d ?? 0,
+        weekly_commits: p.activity?.weekly ?? [],
+        imagination: null,
+      };
+    });
+  const { owner } = doc;
   return NextResponse.json(
     {
-      owner: showcase.owner ? { login: showcase.owner.login, name: showcase.owner.name, url: showcase.owner.url } : null,
-      synced_at: showcase.syncedAt ?? null,
-      featured: featured.map(shape),
-      building: building.map(shape),
-      others: others.map(shape),
+      owner: owner ? { login: owner.login, name: owner.name, url: owner.url } : null,
+      synced_at: doc.syncedAt ?? null,
+      featured: projects.slice(0, 6),
+      building: projects.slice(6).filter((p) => p.status === "active"),
+      others: projects.slice(6).filter((p) => p.status !== "active"),
+      items: cards,
     },
-    { headers: { "Access-Control-Allow-Origin": "*" } },
+    { headers: { "Access-Control-Allow-Origin": "*", "Cache-Control": "no-store" } },
   );
 }
