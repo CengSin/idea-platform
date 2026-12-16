@@ -56,11 +56,25 @@ export async function POST(req: Request) {
                 const item = st.items.find((x) => x.id === job.item);
                 if (job.task === "preview" && item?.concept?.options[Number(job.instruction)]?.src)
                   throw Error("卡片已有这张图");
-                if (job.task === "research" && item?.concept?.report && !item.concept.report.searchFailed)
+                if (
+                  job.task === "research" &&
+                  !job.instruction &&
+                  item?.concept?.report &&
+                  !item.concept.report.searchFailed
+                )
                   throw Error("卡片已完成调研");
                 enqueue(st, job.task, job.item, job.instruction);
               }
-            } else if (op === "command" || op === "prepare" || op === "cover") {
+            } else if (op === "refresh" || op === "redraw") {
+              if (!configured) throw Error("请先配置 OpenAI Key");
+              const item = st.items.find((x) => x.id === id && !x.repo);
+              if (!item) throw Error("目标想法不可用");
+              if (st.jobs.some((j) => j.item === id && ["queued", "running"].includes(j.status)))
+                throw Error("请等待当前任务完成");
+              if (body.draft) edit(d, "save", id, body.draft, body.revision);
+              else if (item.revision !== body.revision) throw Error("卡片已更新，请重新打开");
+              enqueue(st, op, id, op === "redraw" ? text : "");
+            } else if (op === "command" || op === "cover") {
               if (!configured) throw Error("请先配置 OpenAI Key");
               if (op === "command" && !text) throw Error("输入一条指令");
               if (op !== "command" && !st.items.some((x) => x.id === id && available(d, x) && !x.hidden))

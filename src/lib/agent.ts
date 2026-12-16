@@ -1,5 +1,5 @@
 import sharp from "sharp";
-import { research } from "./research.ts";
+import { research, prepareIdea, ideaInput } from "./research.ts";
 import { createCipheriv, createDecipheriv, randomBytes, scryptSync } from "node:crypto";
 import fs from "node:fs/promises";
 import { fetchReadme } from "./github.ts";
@@ -249,7 +249,16 @@ export async function runNext() {
     if (!job) return d;
     try {
       apiKey(st);
-      if (job.item && !st.items.some((x) => x.id === job.item && available(d, x) && !x.hidden))
+      if (
+        job.item &&
+        !st.items.some(
+          (x) =>
+            x.id === job.item &&
+            available(d, x) &&
+            (!x.hidden || (!x.repo && ["refresh", "redraw", "preview", "research"].includes(job.task))) &&
+            (job.task !== "prepare" || x.repo),
+        )
+      )
         throw Error("卡片已隐藏或不可用");
       reserve(st, job.task === "cover" || job.task === "preview");
       job.status = "running";
@@ -267,32 +276,66 @@ export async function runNext() {
   const item = st.items.find((x) => x.id === job.item);
   try {
     const key = apiKey(st);
+    const prepared =
+      (job.task === "refresh" || job.task === "redraw") && item
+        ? await prepareIdea(item, job.task === "redraw", job.instruction, (body) => respond(key, body))
+        : null;
     const preview = job.task === "preview";
     const option = preview ? item?.concept?.options[Number(job.instruction)] : undefined;
     if (preview && (!option || option.src)) throw Error("卡片概念图已变更");
     if (job.task === "research" && !item?.concept) throw Error("卡片需求不存在");
     const proposal =
       job.task === "research" && item?.concept
-        ? await research(item.concept, (body) => respond(key, body))
+        ? await research(
+            job.instruction === "refresh" ? { ...item.concept, brief: ideaInput(item) } : item.concept,
+            (body) => respond(key, body),
+          )
         : null;
     const image =
       (job.task === "cover" || preview) && item
         ? await draw(key, item, option?.prompt ?? job.instruction, preview)
         : null;
-    const plans = image || proposal ? null : await plan(key, doc, job, item);
+    const plans = prepared || image || proposal ? null : await plan(key, doc, job, item);
     await mutateShowcase((d) => {
       const studio = studioFor(d),
         current = studio.jobs.find((x) => x.id === id);
       if (current?.status !== "running") return d;
       current.status = "done";
-      if (proposal && item) {
+      if (prepared && item) {
         const it = studio.items.find((x) => x.id === item.id);
-        if (!it?.concept || it.hidden) throw Error("卡片已隐藏或不可用");
+        if (!it || it.repo || it.revision !== item.revision) throw Error("卡片已变更，请重新提交");
+        const concept = (it.concept ??= {
+          brief: [it.draft.title, it.draft.text].filter(Boolean).join("\n"),
+          keywords: "",
+          options: [],
+        });
+        if (prepared.options) {
+          const old = concept.options.flatMap((o) => (o.src ? [o.src] : []));
+          it.history = [...new Set([...old, ...it.history])];
+          concept.options = prepared.options;
+          concept.options.forEach((_, i) => enqueue(studio, "preview", it.id, String(i)));
+          current.message = "已安排生成三张概念图";
+        } else {
+          concept.keywords = prepared.keywords;
+          enqueue(studio, "research", it.id, "refresh");
+          current.message = "已提炼关键词，开始调研";
+        }
+      } else if (proposal && item) {
+        const it = studio.items.find((x) => x.id === item.id);
+        if (!it?.concept || it.revision !== item.revision) throw Error("卡片已变更，请重新提交");
         const concept = it.concept;
         if (!concept.options.length) {
           concept.options = proposal.options;
           concept.options.forEach((_, i) => enqueue(studio, "preview", it.id, String(i)));
         }
+        if (
+          job.instruction === "refresh" &&
+          proposal.report.searchFailed &&
+          concept.report &&
+          !concept.report.searchFailed
+        )
+          throw Error("没有获取到 GitHub 检索结果，已保留上次调研");
+        if (job.instruction === "refresh") concept.copy = proposal.copy;
         concept.report = proposal.report;
         current.message = "已整理实现方案和核心功能";
         if (proposal.report.searchFailed) {

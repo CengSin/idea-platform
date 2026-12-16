@@ -319,8 +319,15 @@ test("Agent researches only verified public projects and offers three private, i
               },
             ],
           });
+        if (body.tool_choice.name === "keywords") return tool("keywords", { keywords: "calendar|tracker" });
+        if (body.tool_choice.name === "directions")
+          return tool("directions", {
+            options: ["海洋", "树叶", "花草"].map((label) => ({ label, prompt: label })),
+          });
         assert(!body.input.includes("org/closed"));
         return tool("proposal", {
+          title: "日历",
+          text: "每日打卡",
           projects: ["org/real", "org/fake", "org/unlicensed"].map((name) => ({
             name,
             fit: "日历",
@@ -372,10 +379,77 @@ test("Agent researches only verified public projects and offers three private, i
     assert.equal(cards[0].cover, choices[1]);
     for (const hidden of ["private brief", "local-first", "org/real", choices[0], choices[2]])
       assert(!JSON.stringify(cards).includes(hidden));
+
+    await mutateShowcase((d) => {
+      const s = studioFor(d);
+      s.items.unshift({
+        id: "old",
+        manual: true,
+        hidden: true,
+        history: [],
+        revision: 1,
+        draft: { title: "手写标题", text: "手写简介" },
+      });
+      enqueue(s, "refresh", "old");
+      return d;
+    });
+    for (let i = 0; i < 5; i++) assert(await runNext());
+    const old = studioFor(await readShowcase()).items[0];
+    assert.equal(old.concept?.copy?.text, "每日打卡");
+    assert.equal(old.draft.text, "手写简介");
+    assert.equal(old.concept?.brief, "手写标题\n手写简介");
+    assert.equal(old.concept.options.filter((o) => o.src).length, 3);
+    assert(old.hidden);
+    await mutateShowcase((d) => {
+      const s = studioFor(d);
+      edit(d, "publish", it.id, { ...it.draft, cover: choices[1] }, s.items.find(x=>x.id===it.id)!.revision);
+      enqueue(s, "refresh", it.id);
+      return d;
+    });
+    for (let i = 0; i < 2; i++) assert(await runNext());
+    assert.equal(await runNext(), false);
+    assert.equal(images, 7);
+    await mutateShowcase((d) => {
+      enqueue(studioFor(d), "redraw", it.id);
+      return d;
+    });
+    for (let i = 0; i < 4; i++) assert(await runNext());
+    const redrawn = await readShowcase();
+    const after = studioFor(redrawn).items.find((x) => x.id === it.id)!;
+    assert.deepEqual(after.history, choices);
+    assert.equal(after.concept?.options[0].label, "海洋");
+    assert.equal(after.concept?.report?.approach, "local-first");
+    assert.equal(publicCards(redrawn)[0].cover, choices[1]);
+    assert.equal(images, 10);
   } finally {
     global.fetch = original;
     delete process.env.OPENAI_API_KEY;
     delete process.env.SHOWCASE_DATA_DIR;
     await fs.rm(dir, { recursive: true, force: true });
   }
+});
+
+test("ideas bind multiple projects by stable ID and public links follow published visibility", () => {
+  const d = legacy();
+  d.projects.push(repo("two", 3), repo("test-mcp", 4));
+  const s = studioFor(d);
+  const [a, b, plugin] = s.items;
+  const draft = { title: "想法", text: "", projectIds: [a.id, b.id, a.id] };
+  s.items.push({ id: "idea", draft: { title: "想法", text: "" }, history: [], revision: 0 });
+  const links = () => publicCards(d).find((x) => x.id === "idea")?.projectIds;
+  for (const id of ["idea", "unknown", plugin.id])
+    assert.throws(() => edit(d, "save", "idea", { ...draft, projectIds: [id] }, 0));
+  edit(d, "save", "idea", draft, 0);
+  assert.equal(links(), undefined);
+  edit(d, "publish", "idea", draft, 1);
+  assert.deepEqual(links(), [a.id, b.id]);
+  edit(d, "hide", a.id, {}, a.revision);
+  assert.deepEqual(links(), [b.id]);
+  edit(d, "publish", a.id, a.draft, a.revision);
+  d.projects.find((p) => p.id === b.repo)!.isPrivate = true;
+  assert.deepEqual(links(), [a.id]);
+  edit(d, "save", "idea", { ...draft, projectIds: [] }, 2);
+  assert.deepEqual(links(), [a.id]);
+  edit(d, "publish", "idea", { ...draft, projectIds: [] }, 3);
+  assert.equal(links(), undefined);
 });

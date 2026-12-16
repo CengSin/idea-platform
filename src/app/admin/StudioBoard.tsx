@@ -39,7 +39,15 @@ async function request(data?: object): Promise<OwnerView> {
   return value;
 }
 type Execute = (payload: Record<string, unknown>, message?: string) => Promise<boolean>;
-const tasks = { command: "指令", prepare: "整理", cover: "封面", research: "开源调研", preview: "概念图" };
+const tasks = {
+  command: "指令",
+  prepare: "项目同步",
+  refresh: "重新调研",
+  redraw: "重新生图",
+  cover: "封面",
+  research: "开源调研",
+  preview: "概念图",
+};
 function Concept({
   concept,
   selected,
@@ -82,31 +90,40 @@ function Concept({
         <summary>原始需求</summary>
         <p>{concept.brief}</p>
       </details>
-      <h3>开源项目对比</h3>
-      {(!report || report.searchFailed) && progress()}
-      {report && (
+      {(!options.length || report || jobs.some((j) => j.task === "research")) && (
         <>
-          {!report.searchFailed && !report.projects.length && (
-            <small>没有找到匹配且许可证明确的公开项目。</small>
+          <h3>开源项目对比</h3>
+          {(!report || report.searchFailed || jobs.find((j) => j.task === "research")?.status === "failed") &&
+            progress()}
+          {report && (
+            <>
+              {!report.searchFailed && !report.projects.length && (
+                <small>没有找到匹配且许可证明确的公开项目。</small>
+              )}
+              {report.projects.map((p) => (
+                <article key={p.name}>
+                  <a href={"https://github.com/" + p.name} target="_blank" rel="noreferrer">
+                    {p.name} ↗
+                  </a>{" "}
+                  <small>{p.license}</small>
+                  <p>{p.fit}</p>
+                  <small>还需考虑 · {p.gap}</small>
+                </article>
+              ))}
+              <h3>推荐实现</h3>
+              <p>{report.approach}</p>
+              <h3>核心功能</h3>
+              <ol>
+                {report.features.map((f, i) => (
+                  <li key={i}>{f}</li>
+                ))}
+              </ol>
+            </>
           )}
-          {report.projects.map((p) => (
-            <article key={p.name}>
-              <a href={"https://github.com/" + p.name} target="_blank" rel="noreferrer">
-                {p.name} ↗
-              </a>{" "}
-              <small>{p.license}</small>
-              <p>{p.fit}</p>
-              <small>还需考虑 · {p.gap}</small>
-            </article>
-          ))}
-          <h3>推荐实现</h3>
-          <p>{report.approach}</p>
-          <h3>核心功能</h3>
-          <ol>
-            {report.features.map((f, i) => (
-              <li key={i}>{f}</li>
-            ))}
-          </ol>
+        </>
+      )}
+      {options.length > 0 && (
+        <>
           <h3>选择概念图</h3>
           <small>点击预览并设为草稿封面，确认展示后才会公开。</small>
           <div className="directions">
@@ -138,7 +155,63 @@ function Concept({
     </section>
   );
 }
+function ProjectPicker({
+  items,
+  selected,
+  change,
+}: {
+  items: Item[];
+  selected: string[];
+  change: (ids: string[]) => void;
+}) {
+  const [query, search] = useState("");
+  const matches = items.filter(
+    (p) =>
+      p.repo &&
+      (categoryOf(p) === "project" || selected.includes(p.id)) &&
+      [p.draft.title, p.repo].join(" ").toLowerCase().includes(query.trim().toLowerCase()),
+  );
+  return (
+    <details className="project-picker" open={!!selected.length || !!query}>
+      <summary>绑定项目 · {selected.length}</summary>
+      <input
+        type="search"
+        placeholder="搜索项目名或仓库"
+        value={query}
+        onChange={(e) => search(e.target.value)}
+      />
+      <div>
+        {matches.map((p) => (
+          <label key={p.id}>
+            <input
+              type="checkbox"
+              checked={selected.includes(p.id)}
+              onChange={(e) =>
+                change(e.target.checked ? [...selected, p.id] : selected.filter((id) => id !== p.id))
+              }
+            />
+            <span>
+              {p.draft.title}
+              <small>{p.repo}</small>
+            </span>
+            {!displayed(p) && <small>未展示</small>}
+          </label>
+        ))}
+        {!matches.length && <small>没有匹配的项目</small>}
+        {selected
+          .filter((id) => !items.some((p) => p.id === id))
+          .map((id) => (
+            <button key={id} onClick={() => change(selected.filter((x) => x !== id))}>
+              移除不可用项目
+            </button>
+          ))}
+      </div>
+      <small>仅已展示的项目会出现在想法详情中。</small>
+    </details>
+  );
+}
 function Editor({
+  items,
   jobs,
   it,
   website,
@@ -147,6 +220,7 @@ function Editor({
   configured,
   busy,
 }: {
+  items: Item[];
   jobs: OwnerView["jobs"];
   it: Item;
   website?: string;
@@ -167,12 +241,15 @@ function Editor({
       close();
   }
   async function ai(op: string) {
+    const changed = JSON.stringify(draft) !== JSON.stringify(it.draft);
+    if (it.repo && changed && !(await run({ op: "save", id: it.id, revision: it.revision, draft }))) return;
     if (
-      JSON.stringify(draft) !== JSON.stringify(it.draft) &&
-      !(await run({ op: "save", id: it.id, revision: it.revision, draft }))
+      await run(
+        { op, id: it.id, text: art, revision: it.revision, draft: !it.repo && changed ? draft : undefined },
+        "已加入队列，完成后请预览并确认",
+      )
     )
-      return;
-    if (await run({ op, id: it.id, text: art }, "已加入队列，完成后请预览并确认")) close();
+      close();
   }
   return (
     <div className="editor">
@@ -181,6 +258,62 @@ function Editor({
         <a href={"https://github.com/" + it.repo} target="_blank" rel="noreferrer" className="hint">
           {it.repo} ↗
         </a>
+      )}
+      {configured && !it.repo && (
+        <div className="idea-actions">
+          <div className="bar">
+            <button
+              className="primary"
+              disabled={busy || jobs.some((j) => ["queued", "running"].includes(j.status))}
+              onClick={() => ai("refresh")}
+            >
+              <Sparkles size={16} />
+              重新调研
+            </button>
+            <button
+              disabled={busy || jobs.some((j) => ["queued", "running"].includes(j.status))}
+              onClick={() => ai("redraw")}
+            >
+              <ImagePlus size={16} />
+              重新生图
+            </button>
+          </div>
+          <small>
+            {it.concept?.options.length
+              ? "调研更新方案并建议文案，保留现有图片。"
+              : "首次调研会同时生成 3 张概念图。"}
+            重新生图会保留旧图。
+          </small>
+          <details>
+            <summary>生图要求（可选）</summary>
+            <input value={art} onChange={(e) => setArt(e.target.value)} placeholder="例如，换成夜晚的场景" />
+          </details>
+        </div>
+      )}
+      {!it.repo && (
+        <ProjectPicker
+          items={items}
+          selected={draft.projectIds || []}
+          change={(projectIds) => set({ ...draft, projectIds })}
+        />
+      )}
+      {it.concept?.copy && (
+        <section className="copy-review">
+          <small>当前草稿</small>
+          <strong>{draft.title}</strong>
+          <p>{draft.text}</p>
+          <small>调研建议</small>
+          <strong>{it.concept.copy.title}</strong>
+          <p>{it.concept.copy.text}</p>
+          <button
+            disabled={draft.title === it.concept.copy.title && draft.text === it.concept.copy.text}
+            onClick={() => set({ ...draft, ...it.concept!.copy })}
+          >
+            {draft.title === it.concept.copy.title && draft.text === it.concept.copy.text
+              ? "与草稿一致"
+              : "采用建议"}
+          </button>
+        </section>
       )}
       {it.concept && (
         <Concept
@@ -275,21 +408,13 @@ function Editor({
           <button onClick={() => set({ ...draft, cover: undefined })}>移除封面</button>
         </div>
       )}
-      {configured && !it.hidden && (
+      {configured && it.repo && !it.hidden && (
         <>
-          <input
-            value={art}
-            onChange={(e) => setArt(e.target.value)}
-            placeholder="封面要求（可选），如把天空换成日落"
-          />
+          <input value={art} onChange={(e) => setArt(e.target.value)} placeholder="封面要求（可选）" />
           <div className="bar">
             <button disabled={busy} onClick={() => ai("cover")}>
               <ImagePlus size={16} />
               {draft.cover ? "重绘封面" : "生成封面"}
-            </button>
-            <button disabled={busy} onClick={() => ai("prepare")}>
-              <Sparkles size={16} />
-              整理文案
             </button>
           </div>
         </>
@@ -757,6 +882,7 @@ export default function StudioBoard({ initial }: { initial: OwnerView }) {
             </div>
           ) : (
             <Editor
+              items={state.items}
               it={state.items.find((x) => x.id === panel.id) ?? panel}
               jobs={state.jobs.filter((j) => j.item === panel.id)}
               website={state.websites[panel.id]}

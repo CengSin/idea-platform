@@ -52,7 +52,11 @@ export function Artwork({ title, cover }: { title: string; cover?: string }) {
   return cover ? (
     <img className="art" alt="" src={cover} loading="lazy" />
   ) : (
-    <div className={"art mono m" + (seed % 5)} style={{ "--h": seed % 360 } as React.CSSProperties} aria-hidden>
+    <div
+      className={"art mono m" + (seed % 5)}
+      style={{ "--h": seed % 360 } as React.CSSProperties}
+      aria-hidden
+    >
       <span>{title[0]?.toUpperCase()}</span>
     </div>
   );
@@ -124,6 +128,8 @@ export default function Gallery({ cards }: { cards: Card[] }) {
       (filter === "全部" || (c.kind === "idea" ? "想法" : "项目") === filter) &&
       [c.title, c.text, c.url, c.homepage].join(" ").toLowerCase().includes(q.toLowerCase().trim()),
   );
+  const implemented =
+    active?.projectIds?.flatMap((id) => cards.filter((p) => p.id === id && p.kind === "project")) || [];
   let counter = 0;
   function reset() {
     setFilter("全部");
@@ -212,6 +218,18 @@ export default function Gallery({ cards }: { cards: Card[] }) {
             </div>
             <h2>{active.title}</h2>
             {active.text && <p>{active.text}</p>}
+            {implemented.length > 0 && (
+              <section className="implemented">
+                <h3>已实现项目</h3>
+                {implemented.map((p) => (
+                  <a key={p.id} href={p.homepage || p.url} target="_blank" rel="noreferrer">
+                    <Artwork {...p} />
+                    <span>{p.title}</span>
+                    <ArrowUpRight size={17} />
+                  </a>
+                ))}
+              </section>
+            )}
           </div>
         </Dialog>
       )}

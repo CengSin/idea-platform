@@ -2,6 +2,7 @@ import { displayPitch, isPublicProject, publicSections } from "./projects.ts";
 import type { Project, Showcase } from "./types.ts";
 
 export interface Edition {
+  projectIds?: string[];
   title: string;
   text: string;
   // Undefined follows GitHub, an empty string explicitly removes the website.
@@ -22,6 +23,7 @@ export interface Item {
     brief: string;
     keywords: string;
     report?: Report;
+    copy?: { title: string; text: string };
     options: { label: string; prompt: string; src?: string }[];
   };
   id: string;
@@ -37,7 +39,7 @@ export interface Item {
 export interface Job {
   id: string;
   item?: string;
-  task: "prepare" | "cover" | "command" | "research" | "preview";
+  task: "prepare" | "cover" | "command" | "research" | "preview" | "refresh" | "redraw";
   instruction: string;
   status: "queued" | "running" | "failed" | "done";
   started?: number;
@@ -147,6 +149,9 @@ export function repoWebsite(doc: Showcase, it: Item) {
 export function migrateStudio(doc: Showcase) {
   if (!doc.studio) return;
   const items = doc.studio.items;
+  for (const job of doc.studio.jobs) {
+    if (job.task === "prepare" && items.some((it) => it.id === job.item && !it.repo)) job.task = "refresh";
+  }
   for (const it of items) {
     const old = it as Item & { excerptOf?: string };
     if (old.excerptOf) {
@@ -188,13 +193,19 @@ export function available(doc: Showcase, it: Item): boolean {
   return doc.projects.some((p) => p.id === it.repo && isPublicProject({ ...p, hidden: false }));
 }
 export function publicCards(doc: Showcase): Card[] {
-  return studioFor(doc)
-    .items.filter((it) => displayed(it) && available(doc, it))
+  const visible = studioFor(doc).items.filter((it) => displayed(it) && available(doc, it));
+  const projects = new Set(
+    visible
+      .filter((it) => it.repo && categoryOf({ ...it, draft: it.live! }) === "project")
+      .map((it) => it.id),
+  );
+  return visible
     .map((it): Card => {
       const repo = doc.projects.find((p) => p.id === it.repo);
       const { title, text, cover, pinned, homepage } = it.live!;
       return {
         id: it.id,
+        projectIds: repo ? undefined : it.live!.projectIds?.filter((id) => projects.has(id)),
         kind: repo ? "project" : "idea",
         title,
         text,
@@ -287,7 +298,23 @@ export function edit(doc: Showcase, op: string, id: string, input: Partial<Editi
     (it.history.includes(input.cover) || it.concept?.options.some((o) => o.src === input.cover))
       ? input.cover
       : undefined;
+  const projectIds = !it.repo ? (input.projectIds ?? it.draft.projectIds) : undefined;
+  if (
+    projectIds &&
+    (!Array.isArray(projectIds) ||
+      projectIds.some(
+        (id) =>
+          !st.items.some(
+            (p) =>
+              p.id === id &&
+              p.repo &&
+              ((categoryOf(p) === "project" && available(doc, p)) || it.draft.projectIds?.includes(id)),
+          ),
+      ))
+  )
+    throw Error("目标项目不可用");
   it.draft = {
+    projectIds: projectIds?.length ? [...new Set(projectIds)] : undefined,
     title,
     text: String(input.text || "")
       .trim()
@@ -299,6 +326,8 @@ export function edit(doc: Showcase, op: string, id: string, input: Partial<Editi
     pinned: !!input.pinned,
   };
   it.revision++;
+  if (it.concept?.copy && it.concept.copy.title === title && it.concept.copy.text === it.draft.text)
+    delete it.concept.copy;
   it.manual = true;
   if (op === "publish") {
     it.live = structuredClone(it.draft);

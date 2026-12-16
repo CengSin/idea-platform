@@ -539,3 +539,37 @@ body:has(dialog[open]) {
     font-size: 7.18vw;
   }
 }
+
+.implemented {
+  margin-top: 22px;
+  border-top: 1px solid var(--edge);
+  padding-top: 16px;
+}
+.implemented h3 {
+  font-size: 15px;
+  margin-bottom: 8px;
+}
+.implemented a {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 0;
+  font-weight: 650;
+}
+.implemented a:hover {
+  color: var(--blue);
+}
+.implemented .art {
+  width: 56px;
+  height: 42px;
+  object-fit: cover;
+  border-radius: 8px;
+  flex: none;
+}
+.implemented .mono span {
+  font-size: 20px;
+}
+.implemented a > span {
+  flex: 1;
+  overflow-wrap: anywhere;
+}
