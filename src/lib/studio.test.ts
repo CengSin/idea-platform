@@ -105,6 +105,8 @@ test("simulated Responses + image calls: encrypted key, owner-only draft, serial
   delete process.env.DATA_BACKEND;
   const key = "sk-" + crypto.randomUUID();
   const fetchOrig = global.fetch;
+  const previousModel = process.env.OPENAI_TEXT_MODEL;
+  delete process.env.OPENAI_TEXT_MODEL;
   const endpoints: string[] = [];
   const asset = await fs.readFile("public/art/code.webp");
   try {
@@ -125,6 +127,8 @@ test("simulated Responses + image calls: encrypted key, owner-only draft, serial
       endpoints.push(String(url).split("/v1/")[1]);
       if (String(url).endsWith("responses")) {
         const data = JSON.parse(String(init?.body));
+        assert.equal(data.model, "gpt-6.1-terra");
+        assert.deepEqual(data.reasoning, { effort: "low" });
         assert(data.input.includes("Sample README"));
         assert(!JSON.stringify(data).includes("links"));
         assert(!/private|confidential|not sent preference/.test(data.input));
@@ -179,6 +183,7 @@ test("simulated Responses + image calls: encrypted key, owner-only draft, serial
     assert.equal(it.history.length, 2);
   } finally {
     global.fetch = fetchOrig;
+    if (previousModel !== undefined) process.env.OPENAI_TEXT_MODEL = previousModel;
     await fs.rm(dir, { recursive: true, force: true });
   }
 });

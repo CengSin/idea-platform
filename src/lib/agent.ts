@@ -85,7 +85,8 @@ async function plan(key: string, doc: Showcase, job: Job, item?: Item): Promise<
     }))
     .sort((a, b) => (b.pushed || "").localeCompare(a.pushed || ""));
   const response = await request(key, "responses", {
-    model: process.env.OPENAI_TEXT_MODEL || "gpt-5-mini",
+    model: process.env.OPENAI_TEXT_MODEL || "gpt-6.1-terra",
+    reasoning: { effort: "low" },
     store: false,
     max_output_tokens: 3000,
     instructions:
