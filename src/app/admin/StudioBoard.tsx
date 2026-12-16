@@ -9,7 +9,6 @@ import {
   RefreshCw,
   Settings2,
   Sparkles,
-  Plus,
   Search,
   ImagePlus,
 } from "lucide-react";
@@ -40,7 +39,107 @@ async function request(data?: object): Promise<OwnerView> {
   return value;
 }
 type Execute = (payload: Record<string, unknown>, message?: string) => Promise<boolean>;
+const tasks = { command: "指令", prepare: "整理", cover: "封面", research: "开源调研", preview: "概念图" };
+function Concept({
+  concept,
+  selected,
+  choose,
+  jobs,
+  run,
+  busy,
+}: {
+  concept: NonNullable<Item["concept"]>;
+  selected?: string;
+  choose: (src?: string) => void;
+  jobs: OwnerView["jobs"];
+  run: Execute;
+  busy: boolean;
+}) {
+  const { report, options } = concept;
+  function progress(slot?: number) {
+    const job = jobs.find((j) =>
+      slot === undefined ? j.task === "research" : j.task === "preview" && j.instruction === String(slot),
+    );
+    if (!job) return <small>暂无任务</small>;
+    return job.status === "failed" ? (
+      <div>
+        <small>{job.message}</small>
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => run({ op: "retry", id: job.id }, "已重新加入队列")}
+        >
+          重试
+        </button>
+      </div>
+    ) : (
+      <small>{status[job.status]}</small>
+    );
+  }
+  return (
+    <section className="concept">
+      <details>
+        <summary>原始需求</summary>
+        <p>{concept.brief}</p>
+      </details>
+      <h3>开源项目对比</h3>
+      {(!report || report.searchFailed) && progress()}
+      {report && (
+        <>
+          {!report.searchFailed && !report.projects.length && (
+            <small>没有找到匹配且许可证明确的公开项目。</small>
+          )}
+          {report.projects.map((p) => (
+            <article key={p.name}>
+              <a href={"https://github.com/" + p.name} target="_blank" rel="noreferrer">
+                {p.name} ↗
+              </a>{" "}
+              <small>{p.license}</small>
+              <p>{p.fit}</p>
+              <small>还需考虑 · {p.gap}</small>
+            </article>
+          ))}
+          <h3>推荐实现</h3>
+          <p>{report.approach}</p>
+          <h3>核心功能</h3>
+          <ol>
+            {report.features.map((f, i) => (
+              <li key={i}>{f}</li>
+            ))}
+          </ol>
+          <h3>选择概念图</h3>
+          <small>点击预览并设为草稿封面，确认展示后才会公开。</small>
+          <div className="directions">
+            {options.map((o, i) => (
+              <div key={i}>
+                {o.src ? (
+                  <button aria-pressed={selected === o.src} onClick={() => choose(o.src)}>
+                    <img src={o.src} alt={o.label} />
+                    {selected === o.src ? "✓ " : ""}
+                    {o.label}
+                  </button>
+                ) : (
+                  <div>
+                    <b>{o.label}</b>
+                    {progress(i)}
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
+          {selected && options.some((o) => o.src === selected) && (
+            <>
+              <img className="concept-focus" src={selected} alt="已选概念图" />
+              <button onClick={() => choose()}>取消选择</button>
+            </>
+          )}
+        </>
+      )}
+    </section>
+  );
+}
 function Editor({
+  jobs,
   it,
   website,
   run,
@@ -48,6 +147,7 @@ function Editor({
   configured,
   busy,
 }: {
+  jobs: OwnerView["jobs"];
   it: Item;
   website?: string;
   run: Execute;
@@ -81,6 +181,16 @@ function Editor({
         <a href={"https://github.com/" + it.repo} target="_blank" rel="noreferrer" className="hint">
           {it.repo} ↗
         </a>
+      )}
+      {it.concept && (
+        <Concept
+          concept={it.concept}
+          jobs={jobs}
+          selected={draft.cover}
+          choose={(cover) => set({ ...draft, cover })}
+          busy={busy}
+          run={run}
+        />
       )}
       {it.suggestion && <p className="hint">Agent 建议{it.suggestion === "hide" ? "隐藏" : "恢复"}此卡片</p>}
       <label>
@@ -130,7 +240,9 @@ function Editor({
             管理分类
             <select
               value={categoryOf({ ...it, draft })}
-              onChange={(e) => set({ ...draft, category: e.target.value === "plugin" ? "plugin" : "project" })}
+              onChange={(e) =>
+                set({ ...draft, category: e.target.value === "plugin" ? "plugin" : "project" })
+              }
             >
               <option value="project">项目</option>
               <option value="plugin">Skill / Plugin</option>
@@ -146,11 +258,17 @@ function Editor({
         />{" "}
         置顶
       </label>
-      {draft.cover && <img className="preview" src={draft.cover} alt="封面预览" />}
+      {draft.cover && !it.concept?.options.some((o) => o.src === draft.cover) && (
+        <img className="preview" src={draft.cover} alt="封面预览" />
+      )}
       {it.history.length > 0 && (
         <div className="bar versions">
           {it.history.map((src, i) => (
-            <button key={src} aria-pressed={draft.cover === src} onClick={() => set({ ...draft, cover: src })}>
+            <button
+              key={src}
+              aria-pressed={draft.cover === src}
+              onClick={() => set({ ...draft, cover: src })}
+            >
               <img alt={"版本 " + (it.history.length - i)} src={src} />
             </button>
           ))}
@@ -233,7 +351,10 @@ export default function StudioBoard({ initial }: { initial: OwnerView }) {
             if (active) update(data);
           })
           .catch(() => {
-            if (active) say("任务状态读取失败，请刷新");
+            if (active) {
+              say("任务状态读取失败，正在重试");
+              update((prev) => ({ ...prev }));
+            }
           }),
       4000,
     );
@@ -260,7 +381,9 @@ export default function StudioBoard({ initial }: { initial: OwnerView }) {
     }
   }
   const stale =
-    panel && panel !== "settings" && panel.revision !== state.items.find((it) => it.id === panel.id)?.revision;
+    panel &&
+    panel !== "settings" &&
+    panel.revision !== state.items.find((it) => it.id === panel.id)?.revision;
   const close = () => {
     show(null);
     say("");
@@ -332,14 +455,16 @@ export default function StudioBoard({ initial }: { initial: OwnerView }) {
         className="composer"
         onSubmit={async (e) => {
           e.preventDefault();
-          const op = (e.nativeEvent as SubmitEvent).submitter?.getAttribute("value") || "add";
-          if (await run({ op, text }, op === "add" ? "已保存，点击卡片确认展示" : "已交给 Agent 处理")) {
+          if (!state.configured) {
+            show("settings");
+            return;
+          }
+          if (
+            text.trim() &&
+            (await run({ op: "command", text }, "已交给 Agent，打开想法查看调研和选图进度"))
+          ) {
             write("");
-            if (op === "add") changeType("idea");
-            else {
-              select("全部");
-              search("");
-            }
+            changeType("idea");
           }
         }}
       >
@@ -347,13 +472,14 @@ export default function StudioBoard({ initial }: { initial: OwnerView }) {
           rows={2}
           maxLength={900}
           required
-          placeholder="写一句想法，或告诉 Agent 你想调整什么…"
+          placeholder="描述你想解决的问题，或告诉 Agent 要调整哪张卡片…"
           value={text}
           onChange={(e) => write(e.target.value)}
         />
         <div className="bar">
+          <small>新想法将调研开源项目、梳理实现与核心功能，并生成 3 张概念图。</small>
           {state.configured ? (
-            <button value="command" disabled={busy}>
+            <button type="submit" className="primary" disabled={busy || !text.trim()}>
               <Sparkles size={17} />
               交给 Agent
             </button>
@@ -363,12 +489,7 @@ export default function StudioBoard({ initial }: { initial: OwnerView }) {
               配置 OpenAI Key
             </button>
           )}
-          <button value="add" className="primary" disabled={busy || text.length > 160}>
-            <Plus size={17} />
-            存为想法
-          </button>
         </div>
-        {text.length > 160 && <small>想法最多 160 字</small>}
       </form>
       {!panel && toast}
       {state.jobs.length > 0 && (
@@ -376,17 +497,21 @@ export default function StudioBoard({ initial }: { initial: OwnerView }) {
           <summary>
             Agent · {working ? "处理中" : status[state.jobs[0].status]}　{state.jobs[0].message}
           </summary>
-          {state.jobs.map((j) => (
+          {state.jobs.map((j, index) => (
             <div key={j.id} className="bar">
               <small>
-                {status[j.status]} · {j.task === "cover" ? "封面" : j.task === "prepare" ? "整理" : "指令"}
+                {status[j.status]} · {tasks[j.task]}
+                {j.task === "preview" ? " " + (Number(j.instruction) + 1) : ""}
               </small>
               {state.items.find((i) => i.id === j.item)?.draft.title || j.instruction}　{j.message}
-              {j.status === "failed" && (
-                <button disabled={busy} onClick={() => run({ op: "retry", id: j.id }, "已重新加入队列")}>
-                  重试
-                </button>
-              )}
+              {j.status === "failed" &&
+                !state.jobs
+                  .slice(0, index)
+                  .some((k) => k.item === j.item && k.task === j.task && k.instruction === j.instruction) && (
+                  <button disabled={busy} onClick={() => run({ op: "retry", id: j.id }, "已重新加入队列")}>
+                    重试
+                  </button>
+                )}
             </div>
           ))}
         </details>
@@ -439,7 +564,9 @@ export default function StudioBoard({ initial }: { initial: OwnerView }) {
                 ref={(el) => {
                   if (el) el.indeterminate = !all && chosen.length > 0;
                 }}
-                onChange={() => setSelected(all ? new Map() : new Map(visible.map((it) => [it.id, it.revision])))}
+                onChange={() =>
+                  setSelected(all ? new Map() : new Map(visible.map((it) => [it.id, it.revision])))
+                }
               />
               {chosen.length ? "已选 " + chosen.length : "全选"}
             </label>
@@ -481,7 +608,14 @@ export default function StudioBoard({ initial }: { initial: OwnerView }) {
               <Artwork {...i.draft} />
               <div>
                 <b>{i.draft.title}</b>
-                <small>{i.repo || "想法"}</small>
+                <small>
+                  {i.repo ||
+                    (i.concept
+                      ? i.concept.report
+                        ? "查看方案 · 概念图 " + i.concept.options.filter((o) => o.src).length + "/3"
+                        : "查看调研进度"
+                      : "想法")}
+                </small>
               </div>
               <div className="badges">
                 <em className={displayed(i) ? "shown" : ""}>{displayed(i) ? "展示" : "隐藏"}</em>
@@ -568,10 +702,19 @@ export default function StudioBoard({ initial }: { initial: OwnerView }) {
                   )}
                 </>
               )}
-              <small>配置后新公开仓库将自动整理并生成封面，想法默认只整理文字。私有仓库不交给模型。</small>
+              <small>
+                配置后新公开仓库将自动整理并生成封面，每个新想法含两次文本处理和三张低清概念图，消耗当月额度。私有仓库不交给模型。
+              </small>
               <label>
                 每月生图上限（张）
-                <input type="number" name="limit" min="0" max="1000" required defaultValue={state.imageLimit} />
+                <input
+                  type="number"
+                  name="limit"
+                  min="0"
+                  max="1000"
+                  required
+                  defaultValue={state.imageLimit}
+                />
               </label>
               <label>
                 每月预估预算（美元）
@@ -605,13 +748,17 @@ export default function StudioBoard({ initial }: { initial: OwnerView }) {
             <div className="editor">
               <h2>卡片有新版本</h2>
               <p>Agent 或其他窗口刚刚更新了这张卡片，请查看新版后再确认。</p>
-              <button className="primary" onClick={() => show(state.items.find((x) => x.id === panel.id) || null)}>
+              <button
+                className="primary"
+                onClick={() => show(state.items.find((x) => x.id === panel.id) || null)}
+              >
                 查看新版
               </button>
             </div>
           ) : (
             <Editor
-              it={panel}
+              it={state.items.find((x) => x.id === panel.id) ?? panel}
+              jobs={state.jobs.filter((j) => j.item === panel.id)}
               website={state.websites[panel.id]}
               run={run}
               close={() => show(null)}

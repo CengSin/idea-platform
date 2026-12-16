@@ -409,3 +409,71 @@
     display: none;
   }
 }
+
+.composer .bar small {
+  flex: 1 1 230px;
+  line-height: 1.6;
+}
+.concept {
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.concept h3 {
+  font-size: 16px;
+  margin: 18px 0 6px;
+}
+.concept p {
+  margin: 4px 0;
+  white-space: pre-line;
+}
+.concept ol {
+  padding-left: 1.3em;
+  list-style: decimal;
+}
+.concept li + li {
+  margin-top: 5px;
+}
+.concept article {
+  padding: 12px 14px;
+  background: #f5f6fb;
+  border-radius: 14px;
+  margin-top: 8px;
+}
+.concept a,
+.concept button {
+  color: var(--blue);
+  font-weight: 600;
+}
+.concept button {
+  display: block;
+  font-size: 13px;
+}
+.directions {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin: 12px 0;
+}
+.directions button,
+.directions > div > div {
+  font-size: 13px;
+  padding: 5px;
+  border-radius: 12px;
+  background: #f5f6fb;
+  width: 100%;
+  color: inherit;
+}
+.directions button[aria-pressed="true"] {
+  outline: 2px solid var(--blue);
+  color: var(--blue);
+}
+.directions img,
+.concept-focus {
+  display: block;
+  width: 100%;
+  border-radius: 9px;
+  margin-bottom: 5px;
+}
+.directions small {
+  display: block;
+}

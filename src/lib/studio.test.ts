@@ -215,7 +215,13 @@ test("homepage drafts, URL validation, explicit removal, sync and reset", () => 
   const it = studioFor(doc).items[0];
   assert.equal(publicCards(doc)[0].homepage, "https://example.org/");
   const website = "https://demo.test/play?q=yes";
-  for (const bad of ["javascript:alert(1)", "//evil.example", "invalid", "https://usr:pw@ex.org", "https://"]) {
+  for (const bad of [
+    "javascript:alert(1)",
+    "//evil.example",
+    "invalid",
+    "https://usr:pw@ex.org",
+    "https://",
+  ]) {
     assert.throws(() => edit(doc, "publish", it.id, { ...it.draft, homepage: bad }, it.revision), /在线地址/);
   }
   edit(doc, "save", it.id, { ...it.draft, homepage: website }, it.revision);
@@ -265,4 +271,111 @@ test("category defaults match repo tokens, explicit classification wins", () => 
   edit(doc, "save", it.id, { ...it.draft, category: "project" }, it.revision);
   assert.equal(categoryOf(it), "project");
   assert.equal(categoryOf({ ...it, repo: undefined }), "idea");
+});
+
+test("Agent researches only verified public projects and offers three private, independently retryable thumbnails", async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "concepts-"));
+  const original = global.fetch;
+  process.env.SHOWCASE_DATA_DIR = dir;
+  process.env.OPENAI_API_KEY = "sk-test";
+  delete process.env.DATA_BACKEND;
+  const asset = await fs.readFile("public/art/code.webp");
+  let images = 0,
+    searches = 0;
+  const tool = (name: string, content: unknown) =>
+    Response.json({ output: [{ type: "function_call", name, arguments: JSON.stringify(content) }] });
+  try {
+    await mutateShowcase((d) => {
+      enqueue(studioFor(d), "command", undefined, "private brief");
+      return d;
+    });
+    global.fetch = async (url, init) => {
+      if (String(url).endsWith("/repos/org/real/readme")) return new Response("open source calendar");
+      if (String(url).startsWith("https://api.github.com/search/repositories?")) {
+        searches++;
+        assert(!new Headers(init?.headers).has("authorization"));
+        assert(!String(url).includes("private"));
+        if (searches <= 2) return new Response("", { status: 403 });
+        return Response.json({
+          items: [
+            { full_name: "org/real", license: { spdx_id: "MIT" } },
+            { full_name: "org/closed", private: true, license: { spdx_id: "MIT" } },
+            { full_name: "org/unlicensed" },
+          ],
+        });
+      }
+      const body = JSON.parse(String(init?.body));
+      if (String(url).endsWith("responses")) {
+        if (body.tool_choice.name === "stage")
+          return tool("stage", {
+            changes: [
+              {
+                action: "create",
+                title: "日历",
+                keywords: "calendar|habit tracker",
+                text: "日历简介",
+                target: "",
+                art: "",
+              },
+            ],
+          });
+        assert(!body.input.includes("org/closed"));
+        return tool("proposal", {
+          projects: ["org/real", "org/fake", "org/unlicensed"].map((name) => ({
+            name,
+            fit: "日历",
+            gap: "需核对同步",
+          })),
+          approach: "local-first",
+          features: ["签到", "回顾", "提醒"],
+          options: ["月历", "钟表", "花园"].map((label) => ({ label, prompt: label })),
+        });
+      }
+      assert.equal(body.quality, "low");
+      assert.equal(body.size, "1024x1024");
+      if (++images === 2) return new Response("", { status: 429 });
+      return Response.json({ data: [{ b64_json: asset.toString("base64") }] });
+    };
+    for (let n = 0; n < 5; n++) assert(await runNext());
+    assert.equal(await runNext(), false);
+    const doc = await readShowcase(),
+      st = studioFor(doc),
+      item = st.items[0];
+    assert.equal(st.items.length, 1);
+    assert(item.concept?.report?.searchFailed);
+    assert.equal(item.concept.options.filter((o) => o.src).length, 2);
+    assert(!item.draft.cover);
+    assert.equal(publicCards(doc).length, 0);
+    assert.equal(st.usage.images, 3);
+    await mutateShowcase((d) => {
+      const s = studioFor(d);
+      for (const j of s.jobs.filter((j) => j.status === "failed")) enqueue(s, j.task, j.item, j.instruction);
+      return d;
+    });
+    assert(await runNext());
+    assert(await runNext());
+    assert.equal(await runNext(), false);
+    const updated = await readShowcase(),
+      it = studioFor(updated).items[0];
+    assert.equal(images, 4);
+    assert.deepEqual(
+      it.concept?.report?.projects.map((p) => p.name),
+      ["org/real"],
+    );
+    const choices = it.concept!.options.map((o) => o.src!);
+    assert.equal(new Set(choices).size, 3);
+    const sharp = (await import("sharp")).default;
+    for (const src of choices)
+      assert.equal((await sharp((await getImage(src.slice(7)))!).metadata()).width, 512);
+    edit(updated, "publish", it.id, { ...it.draft, cover: choices[1] }, it.revision);
+    const cards = publicCards(updated);
+    assert.equal(cards[0].cover, choices[1]);
+    for (const hidden of ["private brief", "local-first", "org/real", choices[0], choices[2]])
+      assert(!JSON.stringify(cards).includes(hidden));
+  } finally {
+    global.fetch = original;
+    delete process.env.OPENAI_API_KEY;
+    delete process.env.SHOWCASE_DATA_DIR;
+    await fs.rm(dir, { recursive: true, force: true });
+  }
 });

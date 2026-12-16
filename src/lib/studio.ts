@@ -10,7 +10,20 @@ export interface Edition {
   cover?: string;
   pinned?: boolean;
 }
+export interface Report {
+  projects: { name: string; license: string; fit: string; gap: string }[];
+  approach: string;
+  features: string[];
+  searchFailed: boolean;
+}
 export interface Item {
+  // Private working notes, deliberately outside the publishable edition.
+  concept?: {
+    brief: string;
+    keywords: string;
+    report?: Report;
+    options: { label: string; prompt: string; src?: string }[];
+  };
   id: string;
   repo?: string;
   suggestion?: "hide" | "restore";
@@ -24,7 +37,7 @@ export interface Item {
 export interface Job {
   id: string;
   item?: string;
-  task: "prepare" | "cover" | "command";
+  task: "prepare" | "cover" | "command" | "research" | "preview";
   instruction: string;
   status: "queued" | "running" | "failed" | "done";
   started?: number;
@@ -199,7 +212,11 @@ export function pending(it: Item) {
 export function enqueue(st: Studio, task: Job["task"], item?: string, instruction = "") {
   if (
     st.jobs.some(
-      (j) => ["queued", "running"].includes(j.status) && (item ? j.item === item : j.instruction === instruction),
+      (j) =>
+        ["queued", "running"].includes(j.status) &&
+        j.task === task &&
+        j.item === item &&
+        (task === "preview" || !item ? j.instruction === instruction : true),
     )
   )
     return;
@@ -213,7 +230,9 @@ export function reconcile(doc: Showcase, next: Project[]) {
   for (const it of st.items) {
     if (!it.repo) continue;
     const previous = old.get(it.repo);
-    const incoming = previous?.githubId ? byNumber.get(previous.githubId) : next.find((p) => p.id === it.repo);
+    const incoming = previous?.githubId
+      ? byNumber.get(previous.githubId)
+      : next.find((p) => p.id === it.repo);
     if (incoming && incoming.id !== it.repo) {
       it.repo = incoming.id;
       if (!it.manual) it.draft.title = incoming.name;
@@ -263,7 +282,11 @@ export function edit(doc: Showcase, op: string, id: string, input: Partial<Editi
     .trim()
     .slice(0, 160);
   if (!title) throw Error("请写一句话");
-  const cover = input.cover && it.history.includes(input.cover) ? input.cover : undefined;
+  const cover =
+    input.cover &&
+    (it.history.includes(input.cover) || it.concept?.options.some((o) => o.src === input.cover))
+      ? input.cover
+      : undefined;
   it.draft = {
     title,
     text: String(input.text || "")

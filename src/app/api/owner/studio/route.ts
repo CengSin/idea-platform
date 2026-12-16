@@ -29,17 +29,7 @@ export async function POST(req: Request) {
         : await mutateShowcase((d) => {
             const st = studioFor(d);
             const configured = !!(process.env.OPENAI_API_KEY || st.key);
-            if (op === "add") {
-              if (!text) throw Error("写下一句话");
-              const idea = {
-                id: crypto.randomUUID(),
-                revision: 0,
-                draft: { title: text.slice(0, 160), text: "" },
-                history: [],
-              };
-              st.items.unshift(idea);
-              if (configured) enqueue(st, "prepare", idea.id);
-            } else if (op === "batch") {
+            if (op === "batch") {
               batchVisibility(d, body.action, body.selected);
             } else if (op === "settings") {
               if (body.remove) delete st.key;
@@ -62,14 +52,23 @@ export async function POST(req: Request) {
               if (text) st.preferences.unshift(text);
             } else if (op === "retry") {
               const job = st.jobs.find((j) => j.id === id && j.status === "failed");
-              if (job) enqueue(st, job.task, job.item, job.instruction);
+              if (job) {
+                const item = st.items.find((x) => x.id === job.item);
+                if (job.task === "preview" && item?.concept?.options[Number(job.instruction)]?.src)
+                  throw Error("卡片已有这张图");
+                if (job.task === "research" && item?.concept?.report && !item.concept.report.searchFailed)
+                  throw Error("卡片已完成调研");
+                enqueue(st, job.task, job.item, job.instruction);
+              }
             } else if (op === "command" || op === "prepare" || op === "cover") {
               if (!configured) throw Error("请先配置 OpenAI Key");
               if (op === "command" && !text) throw Error("输入一条指令");
               if (op !== "command" && !st.items.some((x) => x.id === id && available(d, x) && !x.hidden))
                 throw Error("目标不可用");
               enqueue(st, op, op === "command" ? undefined : id, text);
-            } else edit(d, op, id, body.draft || {}, body.revision);
+            } else if (["save", "hide", "publish", "discard"].includes(op))
+              edit(d, op, id, body.draft || {}, body.revision);
+            else throw Error("请求无效");
             return d;
           });
     if (
